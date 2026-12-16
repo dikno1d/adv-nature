@@ -5,7 +5,8 @@
     keys: 'canopySentinel.apiKeys.v1',
     settings: 'canopySentinel.settings.v1',
     logs: 'canopySentinel.logs.v1',
-    pendingClear: 'canopySentinel.pendingClear.v1'
+    pendingClear: 'canopySentinel.pendingClear.v1',
+    models: 'canopySentinel.models.v1'
   });
 
   const DAY_MS = 24 * 60 * 60 * 1000;
@@ -32,9 +33,45 @@
     return '';
   })();
 
+  const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
   const GEMINI_MODEL = 'gemini-3.8-flash';
+  const NVIDIA_API_BASE = 'https://integrate.api.nvidia.com/v1';
   const NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
-  const NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
+  const NVIDIA_CHAT_ENDPOINT = `${NVIDIA_API_BASE}/chat/completions`;
+  const NVIDIA_MODELS_ENDPOINT = `${NVIDIA_API_BASE}/models`;
+  const MODEL_LIST_TIMEOUT_MS = 20000;
+
+  const BUILTIN_MODELS = Object.freeze({
+    gemini: Object.freeze([
+      Object.freeze({ id: GEMINI_MODEL, label: 'Gemini 3.8 Flash' }),
+      Object.freeze({ id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' }),
+      Object.freeze({ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' }),
+      Object.freeze({ id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite' }),
+      Object.freeze({ id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' })
+    ]),
+    nvidia: Object.freeze([
+      Object.freeze({ id: NVIDIA_MODEL, label: 'Nemotron 3.5 Super VL' }),
+      Object.freeze({ id: 'meta/llama-3.2-11b-vision-instruct', label: 'Llama 3.2 11B Vision' }),
+      Object.freeze({ id: 'meta/llama-3.2-90b-vision-instruct', label: 'Llama 3.2 90B Vision' }),
+      Object.freeze({ id: 'microsoft/phi-3.5-vision-instruct', label: 'Phi 3.5 Vision' }),
+      Object.freeze({ id: 'nvidia/llama-3.1-nemotron-nano-vl-8b-v1', label: 'Nemotron Nano VL 8B' })
+    ])
+  });
+
+  const PROVIDERS = Object.freeze({
+    gemini: {
+      label: 'Gemini',
+      missingLabel: 'Gemini API key',
+      pill: 'is-gemini',
+      shortLabel: 'Gemini'
+    },
+    nvidia: {
+      label: 'NVIDIA NIM',
+      missingLabel: 'NVIDIA API key',
+      pill: 'is-nvidia',
+      shortLabel: 'NVIDIA'
+    }
+  });
 
   const RANGERS = Object.freeze([
     { code: 'A', name: 'Ranger Alpha', sector: 'North Ridge' },
@@ -59,7 +96,7 @@
     dual: {
       label: 'Dual-Verify',
       shortLabel: 'Dual-Verify',
-      hint: 'Runs both and escalates findings',
+      hint: 'Legacy dual-engine label',
       pill: 'is-dual'
     }
   });
@@ -128,15 +165,15 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     analyzeBtn: $('analyzeBtn'),
     analyzeBtnText: $('analyzeBtnText'),
     analyzeSpinner: $('analyzeSpinner'),
-    cooldownNote: $('cooldownNote'),
+    scanNote: $('scanNote'),
     autoToggle: $('autoToggle'),
     autoStatus: $('autoStatus'),
     sensitivityRange: $('sensitivityRange'),
     sensitivityValue: $('sensitivityValue'),
     motionThresholdLabel: $('motionThresholdLabel'),
-    cooldownInput: $('cooldownInput'),
     engineSelect: $('engineSelect'),
     engineHint: $('engineHint'),
+    refreshModelsBtn: $('refreshModelsBtn'),
     openKeysInline: $('openKeysInline'),
     keyChipGemini: $('keyChipGemini'),
     keyChipNvidia: $('keyChipNvidia'),
@@ -206,6 +243,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     settings: loadSettings(),
     keys: loadKeys(),
     logs: loadLogs(),
+    modelCatalog: loadModelCatalog(),
     filter: 'all',
     sourceType: null,
     sourceReady: false,
@@ -217,7 +255,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     previousMotionFrame: null,
     motionScore: 0,
     motionZones: [],
-    cooldownUntil: 0,
+    autoTriggerLatched: false,
     isAnalyzing: false,
     modalOpen: false,
     lastFocusedBeforeModal: null,
@@ -555,9 +593,8 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     const raw = readStoredJson(STORAGE.settings);
     const source = raw && typeof raw === 'object' ? raw : {};
     return {
-      engine: Object.prototype.hasOwnProperty.call(ENGINES, source.engine) ? source.engine : 'gemini',
+      model: normalizeModelSelection(source.model, source.engine),
       sensitivity: clampInt(source.sensitivity, 0, 100, 65),
-      cooldown: clampInt(source.cooldown, 0, 600, 30),
       auto: false
     };
   }
@@ -570,6 +607,195 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
       nvidia: typeof source.nvidia === 'string' ? source.nvidia.trim() : '',
       proxy: typeof source.proxy === 'string' ? source.proxy.trim() : ''
     };
+  }
+
+  function cloneDefaultModels(provider) {
+    return BUILTIN_MODELS[provider].map((entry) => ({ id: entry.id, label: entry.label }));
+  }
+
+  function sanitizeModelEntries(list) {
+    if (!Array.isArray(list)) return [];
+    const entries = [];
+    const seen = new Set();
+    for (const raw of list) {
+      let id = '';
+      let label = '';
+      if (typeof raw === 'string') {
+        id = raw;
+        label = raw;
+      } else if (raw && typeof raw === 'object') {
+        id = cleanText(raw.id, '', 120);
+        label = cleanText(raw.label, '', 120);
+      }
+      id = id.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      entries.push({ id, label: label || id });
+    }
+    return entries;
+  }
+
+  function buildCatalogWithExtras(provider, extras) {
+    const base = cloneDefaultModels(provider);
+    const seen = new Set(base.map((entry) => entry.id));
+    for (const entry of sanitizeModelEntries(extras)) {
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      base.push(entry);
+    }
+    return base;
+  }
+
+  function loadModelCatalog() {
+    const catalog = {
+      gemini: cloneDefaultModels('gemini'),
+      nvidia: cloneDefaultModels('nvidia'),
+      updatedAt: 0
+    };
+    const raw = readStoredJson(STORAGE.models);
+    if (!raw || typeof raw !== 'object') return catalog;
+    catalog.gemini = buildCatalogWithExtras('gemini', raw.gemini);
+    catalog.nvidia = buildCatalogWithExtras('nvidia', raw.nvidia);
+    catalog.updatedAt = Number(raw.updatedAt) || 0;
+    return catalog;
+  }
+
+  function persistModelCatalog() {
+    state.modelCatalog.updatedAt = Date.now();
+    return writeStorage(STORAGE.models, JSON.stringify({
+      gemini: state.modelCatalog.gemini,
+      nvidia: state.modelCatalog.nvidia,
+      updatedAt: state.modelCatalog.updatedAt
+    }));
+  }
+
+  function resetModelCatalog() {
+    modelRefreshId += 1;
+    modelsRefreshPromise = null;
+    if (dom.refreshModelsBtn) dom.refreshModelsBtn.disabled = false;
+    state.modelCatalog = {
+      gemini: cloneDefaultModels('gemini'),
+      nvidia: cloneDefaultModels('nvidia'),
+      updatedAt: 0
+    };
+    removeStoredValue(STORAGE.models);
+    renderModelSelect();
+    updateModelHint();
+  }
+
+  function parseModelSelection(selection) {
+    if (typeof selection === 'string') {
+      for (const provider of ['gemini', 'nvidia']) {
+        const prefix = `${provider}::`;
+        if (selection.startsWith(prefix)) {
+          const id = cleanText(selection.slice(prefix.length), '', 160);
+          if (id) return { provider, id };
+        }
+      }
+    }
+    return { provider: 'auto', id: '' };
+  }
+
+  function formatModelSelection(provider, id) {
+    return `${provider}::${id}`;
+  }
+
+  function normalizeModelSelection(value, legacyEngine = '') {
+    if (typeof value === 'string') {
+      if (value === 'auto') return 'auto';
+      const parsed = parseModelSelection(value);
+      if (parsed.provider !== 'auto') return formatModelSelection(parsed.provider, parsed.id);
+    }
+    const legacy = typeof legacyEngine === 'string' ? legacyEngine : '';
+    if (legacy === 'nvidia') return formatModelSelection('nvidia', NVIDIA_MODEL);
+    if (legacy === 'gemini') return formatModelSelection('gemini', GEMINI_MODEL);
+    return 'auto';
+  }
+
+  function findCatalogModel(provider, id) {
+    const catalog = state.modelCatalog && Array.isArray(state.modelCatalog[provider]) ? state.modelCatalog[provider] : [];
+    return catalog.find((entry) => entry.id === id) || null;
+  }
+
+  function getModelLabel(provider, id) {
+    const entry = findCatalogModel(provider, id);
+    if (entry && entry.label) return entry.label;
+    const builtin = Array.isArray(BUILTIN_MODELS[provider])
+      ? BUILTIN_MODELS[provider].find((item) => item.id === id)
+      : null;
+    if (builtin) return builtin.label;
+    return id;
+  }
+
+  function getModelShortLabel(provider, id) {
+    let label = getModelLabel(provider, id);
+    if (provider === 'nvidia' && label.includes('/')) label = label.split('/').pop();
+    label = cleanText(label, id, 48);
+    return label.length > 28 ? `${label.slice(0, 26).trim()}...` : label;
+  }
+
+  function getSelectionLabel(selection = state.settings.model) {
+    const parsed = parseModelSelection(selection);
+    if (parsed.provider === 'auto') return 'Auto model fallback';
+    const info = PROVIDERS[parsed.provider];
+    return `${info ? info.label : parsed.provider} - ${getModelLabel(parsed.provider, parsed.id)}`;
+  }
+
+  function renderModelSelect() {
+    const select = dom.engineSelect;
+    if (!select) return;
+    const selection = normalizeModelSelection(state.settings.model, '');
+    const parsedSelection = parseModelSelection(selection);
+    while (select.firstChild) select.removeChild(select.firstChild);
+
+    const autoOption = document.createElement('option');
+    autoOption.value = 'auto';
+    autoOption.textContent = 'Auto - all models (auto-fallback)';
+    select.appendChild(autoOption);
+
+    const groups = [
+      { provider: 'gemini', label: 'Gemini models (free tier)' },
+      { provider: 'nvidia', label: 'NVIDIA NIM models' }
+    ];
+    for (const spec of groups) {
+      const group = document.createElement('optgroup');
+      group.label = spec.label;
+      const entries = (state.modelCatalog[spec.provider] || []).slice();
+      if (parsedSelection.provider === spec.provider && !entries.some((entry) => entry.id === parsedSelection.id)) {
+        entries.unshift({ id: parsedSelection.id, label: getModelLabel(spec.provider, parsedSelection.id) });
+      }
+      for (const entry of entries) {
+        const option = document.createElement('option');
+        option.value = formatModelSelection(spec.provider, entry.id);
+        option.textContent = cleanText(entry.label || entry.id, entry.id, 90);
+        option.title = entry.id;
+        group.appendChild(option);
+      }
+      if (group.children.length) select.appendChild(group);
+    }
+    select.value = selection;
+    if (select.value !== selection) select.value = 'auto';
+  }
+
+  function updateModelHint() {
+    if (!dom.engineHint) return;
+    if (modelsRefreshPromise) return;
+    const parsed = parseModelSelection(state.settings.model);
+    if (parsed.provider === 'auto') {
+      const geminiCount = state.keys.gemini ? (state.modelCatalog.gemini || []).length : 0;
+      const nvidiaCount = state.keys.nvidia ? (state.modelCatalog.nvidia || []).length : 0;
+      const usable = geminiCount + nvidiaCount;
+      dom.engineHint.textContent = usable
+        ? `Auto-fallback ready - ${geminiCount} Gemini + ${nvidiaCount} NVIDIA models`
+        : 'Auto-fallback - add Gemini or NVIDIA API key';
+    } else {
+      const info = PROVIDERS[parsed.provider];
+      const keyReady = Boolean(state.keys[parsed.provider === 'gemini' ? 'gemini' : 'nvidia']);
+      const short = getModelShortLabel(parsed.provider, parsed.id);
+      dom.engineHint.textContent = keyReady
+        ? `${short} - auto-fallback to other models if unavailable`
+        : `${short} - ${info.missingLabel} missing; will fallback`;
+    }
   }
 
   function sanitizeStoredLog(raw) {
@@ -587,6 +813,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
       createdAt: new Date(createdAtMs).toISOString(),
       engine,
       engineMode,
+      model: cleanText(raw.model, '', 120),
       fallback: Boolean(raw.fallback),
       engineNote: cleanText(raw.engineNote, '', 280),
       trigger: raw.trigger === 'auto' ? 'auto' : 'manual',
@@ -635,9 +862,16 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
   }
 
   function getEngineLabel(log) {
+    if (log && log.model) return getModelLabel(log.engine, log.model);
     const base = ENGINES[log.engine] ? ENGINES[log.engine].label : 'Vision engine';
     if (log.fallback && log.engineMode === 'dual' && log.engine !== 'dual') return `${base} (fallback)`;
     return base;
+  }
+
+  function getEngineModeLabel(log) {
+    if (log.engineMode === 'dual') return 'Dual-Verify';
+    if (log.model) return PROVIDERS[log.engine] ? PROVIDERS[log.engine].label : log.engine;
+    return ENGINES[log.engineMode] ? ENGINES[log.engineMode].label : log.engineMode;
   }
 
   function formatClockTime(value = new Date()) {
@@ -791,9 +1025,8 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
 
   function persistSettings() {
     const ok = writeStorage(STORAGE.settings, JSON.stringify({
-      engine: state.settings.engine,
-      sensitivity: state.settings.sensitivity,
-      cooldown: state.settings.cooldown
+      model: state.settings.model,
+      sensitivity: state.settings.sensitivity
     }));
     if (!ok && !state.storageUnavailableWarned) {
       state.storageUnavailableWarned = true;
@@ -834,22 +1067,15 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     return false;
   }
 
-  function getMissingKeys(engine = state.settings.engine) {
-    const missing = [];
-    if ((engine === 'gemini' || engine === 'dual') && !state.keys.gemini) missing.push('Gemini API key');
-    if ((engine === 'nvidia' || engine === 'dual') && !state.keys.nvidia) missing.push('NVIDIA API key');
-    return missing;
+  function getMissingKeys() {
+    if (!state.keys.gemini && !state.keys.nvidia) return ['Gemini or NVIDIA API key'];
+    return [];
   }
 
   function formatList(items) {
     if (items.length <= 1) return items[0] || '';
     if (items.length === 2) return `${items[0]} and ${items[1]}`;
     return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
-  }
-
-  function getCooldownRemaining(now = Date.now()) {
-    if (!state.cooldownUntil) return 0;
-    return Math.max(0, Math.ceil((state.cooldownUntil - now) / 1000));
   }
 
   function getMotionThreshold() {
@@ -860,9 +1086,8 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     return 50 - state.settings.sensitivity * 0.35;
   }
 
-  function updateCooldownUI(now = Date.now()) {
-    const remaining = getCooldownRemaining(now);
-    let note = 'Cooldown clear · ready';
+  function updateScanNoteUI() {
+    let note = 'Ready to scan';
     let tone = 'is-ready';
     if (state.isAnalyzing) {
       note = 'Analysis running in browser';
@@ -870,70 +1095,61 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     } else if (!state.sourceReady) {
       note = 'Awaiting visual feed';
       tone = '';
-    } else if (remaining > 0) {
-      note = `Next API scan in ${remaining}s`;
-      tone = 'is-cooling';
     } else if (getMissingKeys().length) {
-      note = 'API keys required to scan';
+      note = 'Add Gemini or NVIDIA API key to scan';
       tone = '';
     } else if (state.settings.auto) {
-      note = 'Cooldown clear · auto armed';
-    } else {
-      note = 'Cooldown clear · ready';
+      note = 'Ready to scan - auto surveillance armed';
     }
-    dom.cooldownNote.textContent = note;
-    dom.cooldownNote.className = tone ? `cooldown-note ${tone}` : 'cooldown-note';
-    dom.analyzeBtn.disabled = !state.sourceReady || state.isAnalyzing || remaining > 0;
+    dom.scanNote.textContent = note;
+    dom.scanNote.className = tone ? `scan-note ${tone}` : 'scan-note';
+    dom.analyzeBtn.disabled = !state.sourceReady || state.isAnalyzing;
   }
 
-  function updateAutoStatus(now = Date.now()) {
+  function updateAutoStatus() {
     const auto = state.settings.auto;
-    let text = 'Off · motion-gated API scans';
+    let text = 'Off - motion-gated API scans';
     let tone = '';
     if (auto) {
       if (!state.sourceReady) {
-        text = 'Armed · waiting for visual feed';
+        text = 'Armed - waiting for visual feed';
       } else if (state.isAnalyzing) {
-        text = `Motion trigger · analyzing${state.settings.engine === 'dual' ? ' with both engines' : ''}`;
+        text = 'Motion trigger - analyzing';
+        tone = 'is-live';
+      } else if (getMissingKeys().length) {
+        text = 'Paused - add Gemini or NVIDIA API key';
+        tone = 'is-warn';
+      } else if (state.motionScore >= getMotionThreshold()) {
+        text = `Motion ${dom.stageMotion.textContent} - trigger ready`;
         tone = 'is-live';
       } else {
-        const missing = getMissingKeys();
-        const remaining = getCooldownRemaining(now);
-        const threshold = getMotionThreshold();
-        if (missing.length) {
-          text = 'Paused · configure API keys';
-          tone = 'is-warn';
-        } else if (remaining > 0) {
-          text = state.motionScore >= threshold
-            ? `Motion held · API cooldown ${remaining}s`
-            : `Armed · API cooldown ${remaining}s`;
-        } else if (state.motionScore >= threshold) {
-          text = `Motion ${dom.stageMotion.textContent} · trigger ready`;
-          tone = 'is-live';
-        } else {
-          text = 'Watching · static frames stay local';
-        }
+        text = 'Watching - static frames stay local';
       }
     }
     dom.autoStatus.textContent = text;
     dom.autoStatus.className = tone ? `control-hint ${tone}` : 'control-hint';
   }
 
-  function applySettingsUI(now = Date.now()) {
+  function applySettingsUI() {
     const auto = state.settings.auto;
     dom.autoToggle.checked = auto;
     dom.sensitivityRange.value = String(state.settings.sensitivity);
     dom.sensitivityValue.textContent = String(state.settings.sensitivity);
     dom.motionThresholdLabel.textContent = `Scan threshold ${getMotionThreshold().toFixed(1)}%`;
-    dom.cooldownInput.value = String(state.settings.cooldown);
-    dom.engineSelect.value = state.settings.engine;
-    dom.engineHint.textContent = ENGINES[state.settings.engine].hint;
+    const selection = normalizeModelSelection(state.settings.model, '');
+    state.settings.model = selection;
+    dom.engineSelect.value = selection;
+    if (dom.engineSelect.value !== selection) {
+      renderModelSelect();
+      dom.engineSelect.value = selection;
+    }
+    updateModelHint();
     dom.watchModeBadge.hidden = !auto;
     dom.stageAutoChip.hidden = !auto;
     dom.headingWatchState.textContent = auto ? 'AUTO 24/7' : 'MANUAL';
     dom.headingWatchState.classList.toggle('is-active', auto);
-    updateCooldownUI(now);
-    updateAutoStatus(now);
+    updateScanNoteUI();
+    updateAutoStatus();
   }
 
   function setInputSavedStatus(element, saved, savedLabel = 'Saved') {
@@ -952,8 +1168,9 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     dom.settingsBtn.setAttribute('aria-label', `Configure API keys. Gemini ${hasGemini ? 'ready' : 'missing'}, NVIDIA ${hasNvidia ? 'ready' : 'missing'}`);
     setInputSavedStatus(dom.modalGeminiStatus, hasGemini);
     setInputSavedStatus(dom.modalNvidiaStatus, hasNvidia);
-    updateCooldownUI();
+    updateScanNoteUI();
     updateAutoStatus();
+    updateModelHint();
   }
 
   function applySourceUI() {
@@ -1001,7 +1218,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
       dom.headingNodeState.classList.remove('is-active');
       dom.stageResolution.textContent = 'NO SIGNAL';
     }
-    updateCooldownUI();
+    updateScanNoteUI();
     updateAutoStatus();
   }
 
@@ -1016,7 +1233,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     dom.analyzeBtnText.textContent = busy ? 'Analyzing frame' : 'Snap & Analyze';
     dom.telemetryPanel.classList.toggle('is-analyzing', busy);
     dom.feedStage.classList.toggle('is-scanning', busy);
-    updateCooldownUI();
+    updateScanNoteUI();
     updateAutoStatus();
   }
 
@@ -1035,18 +1252,20 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     }
   }
 
-  async function postJson(url, options, provider) {
+  async function requestJson(url, options, provider, timeoutMs = REQUEST_TIMEOUT_MS) {
     let response;
     try {
-      response = await fetchWithTimeout(url, options, REQUEST_TIMEOUT_MS);
+      response = await fetchWithTimeout(url, options, timeoutMs);
     } catch (error) {
-      if (error && error.name === 'AbortError') {
-        throw new Error(`${provider} request timed out after ${Math.round(REQUEST_TIMEOUT_MS / 1000)} seconds.`);
-      }
+      const timedOut = Boolean(error && error.name === 'AbortError');
       const proxyHint = provider === 'NVIDIA NIM'
         ? ' Add or update a CORS proxy URL in API Keys if the endpoint blocks browser requests.'
         : ' Check network access and API key restrictions.';
-      throw new Error(`${provider} could not be reached from this browser.${proxyHint}`);
+      const failure = new Error(timedOut
+        ? `${provider} request timed out after ${Math.round(timeoutMs / 1000)} seconds.`
+        : `${provider} could not be reached from this browser.${proxyHint}`);
+      failure.isNetwork = true;
+      throw failure;
     }
 
     let rawText = '';
@@ -1065,7 +1284,9 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
         || (payload && payload.message)
         || rawText.replace(/\s+/g, ' ').slice(0, 200)
         || `HTTP ${response.status}`;
-      throw new Error(`${provider} error (${response.status}): ${cleanText(String(detail), 'Request failed', 300)}`);
+      const failure = new Error(`${provider} error (${response.status}): ${cleanText(String(detail), 'Request failed', 300)}`);
+      failure.status = response.status;
+      throw failure;
     }
     if (!payload || typeof payload !== 'object') {
       throw new Error(`${provider} returned a response that was not valid JSON.`);
@@ -1073,19 +1294,132 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     return payload;
   }
 
-  function buildNvidiaUrl() {
+  async function postJson(url, options, provider) {
+    return requestJson(url, options, provider, REQUEST_TIMEOUT_MS);
+  }
+
+  function buildProxiedUrl(targetUrl) {
     const proxy = state.keys.proxy.trim();
-    if (!proxy) return NVIDIA_ENDPOINT;
-    const encoded = encodeURIComponent(NVIDIA_ENDPOINT);
+    if (!proxy) return targetUrl;
+    const encoded = encodeURIComponent(targetUrl);
     if (proxy.includes('{url}')) return proxy.replace(/\{url\}/g, encoded);
     if (proxy.includes('%s')) return proxy.replace(/%s/g, encoded);
     return proxy + encoded;
   }
 
-  async function requestGemini(base64, mimeType) {
+  async function fetchGeminiModelList(key) {
+    const url = `${GEMINI_API_BASE}/models?key=${encodeURIComponent(key)}&pageSize=1000`;
+    const payload = await requestJson(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' }
+    }, 'Gemini', MODEL_LIST_TIMEOUT_MS);
+    const rawModels = Array.isArray(payload.models) ? payload.models : [];
+    const entries = [];
+    const skippedPattern = /(?:embedding|embed|aqa|imagen|veo|tts|audio|live)/i;
+    for (const model of rawModels) {
+      if (!model || typeof model.name !== 'string') continue;
+      const methods = Array.isArray(model.supportedGenerationMethods) ? model.supportedGenerationMethods : [];
+      if (!methods.includes('generateContent')) continue;
+      const id = model.name.replace(/^models\//, '').trim();
+      if (!id || skippedPattern.test(id)) continue;
+      const label = cleanText(model.displayName, '', 90) || id;
+      entries.push({ id, label });
+    }
+    return entries;
+  }
+
+  function sortNvidiaModelEntries(entries) {
+    const visionPattern = /(?:^|[/_-])(?:vl|vision|multimodal|omni|llava|pixtral|internvl|paligemma|fuyu|kosmos|deplot|florence|cogvlm|vit|mllama)(?:$|[/_-])|nemotron|gemma|maverick|scout|llama-?3\.2|llama-?4|phi-?3\.5|phi-?4|qwen.*(?:vl|omni)/i;
+    return entries.slice().sort((a, b) => {
+      const aVision = visionPattern.test(a.id) ? 0 : 1;
+      const bVision = visionPattern.test(b.id) ? 0 : 1;
+      if (aVision !== bVision) return aVision - bVision;
+      return a.id.localeCompare(b.id);
+    });
+  }
+
+  async function fetchNvidiaModelList(key) {
+    const payload = await requestJson(buildProxiedUrl(NVIDIA_MODELS_ENDPOINT), {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${key}`
+      }
+    }, 'NVIDIA NIM', MODEL_LIST_TIMEOUT_MS);
+    const rawModels = Array.isArray(payload.data) ? payload.data : (Array.isArray(payload.models) ? payload.models : []);
+    const entries = [];
+    for (const model of rawModels) {
+      const id = typeof model === 'string' ? model.trim() : (model && typeof model.id === 'string' ? model.id.trim() : '');
+      if (!id) continue;
+      entries.push({ id, label: id });
+    }
+    return sortNvidiaModelEntries(entries);
+  }
+
+  async function refreshModelCatalog(options = {}) {
+    const notify = Boolean(options && options.notify);
+    const providers = [];
+    if (state.keys.gemini) providers.push('gemini');
+    if (state.keys.nvidia) providers.push('nvidia');
+    if (!providers.length) {
+      resetModelCatalog();
+      applySettingsUI();
+      if (notify) {
+        showToast('API keys required', 'Add Gemini or NVIDIA API keys to load the models available to your account.', 'warning', 4200);
+      }
+      return { updated: [], failed: [] };
+    }
+    const refreshId = ++modelRefreshId;
+    const keysSnapshot = { gemini: state.keys.gemini, nvidia: state.keys.nvidia };
+    if (dom.refreshModelsBtn) dom.refreshModelsBtn.disabled = true;
+    if (dom.engineHint) dom.engineHint.textContent = `Loading ${providers.map((provider) => PROVIDERS[provider].label).join(' + ')} models...`;
+    const run = (async () => {
+      const updated = [];
+      const failed = [];
+      await Promise.all(providers.map(async (provider) => {
+        try {
+          const entries = provider === 'gemini'
+            ? await fetchGeminiModelList(keysSnapshot.gemini)
+            : await fetchNvidiaModelList(keysSnapshot.nvidia);
+          if (refreshId !== modelRefreshId || state.keys[provider] !== keysSnapshot[provider]) return;
+          state.modelCatalog[provider] = buildCatalogWithExtras(provider, entries);
+          updated.push(provider);
+        } catch (error) {
+          if (refreshId !== modelRefreshId || state.keys[provider] !== keysSnapshot[provider]) return;
+          failed.push({ provider, message: getErrorMessage(error) });
+        }
+      }));
+      if (refreshId !== modelRefreshId) return { updated: [], failed: [], cancelled: true };
+      if (updated.length) persistModelCatalog();
+      renderModelSelect();
+      applySettingsUI();
+      if (notify) {
+        const counts = (provider) => (state.modelCatalog[provider] || []).length;
+        if (updated.length && !failed.length) {
+          showToast('Model list refreshed', `Gemini ${counts('gemini')} + NVIDIA ${counts('nvidia')} models ready. Auto-fallback is active.`, 'success', 4200);
+        } else if (updated.length) {
+          showToast('Model list partially refreshed', failed.map((item) => `${PROVIDERS[item.provider].label}: ${item.message}`).join(' '), 'warning', 6200);
+        } else {
+          showToast('Model list unavailable', failed.map((item) => `${PROVIDERS[item.provider].label}: ${item.message}`).join(' '), 'warning', 6200);
+        }
+      }
+      return { updated, failed };
+    })();
+    modelsRefreshPromise = run.finally(() => {
+      if (refreshId === modelRefreshId) {
+        modelsRefreshPromise = null;
+        if (dom.refreshModelsBtn) dom.refreshModelsBtn.disabled = false;
+        updateModelHint();
+      }
+    });
+    return modelsRefreshPromise;
+  }
+
+  async function requestGeminiModel(modelId, base64, mimeType) {
     const key = state.keys.gemini;
     if (!key) throw new Error('Gemini API key is missing. Add it in API Keys.');
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`;
+    const id = cleanText(modelId, GEMINI_MODEL, 120);
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(id)}:generateContent?key=${encodeURIComponent(key)}`;
     const body = {
       systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
       contents: [{
@@ -1122,11 +1456,12 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     return normalizeAnalysis(parseModelJson(text));
   }
 
-  async function requestNvidia(base64, mimeType) {
+  async function requestNvidiaModel(modelId, base64, mimeType) {
     const key = state.keys.nvidia;
     if (!key) throw new Error('NVIDIA API key is missing. Add it in API Keys.');
+    const id = cleanText(modelId, NVIDIA_MODEL, 120);
     const body = {
-      model: NVIDIA_MODEL,
+      model: id,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         {
@@ -1142,7 +1477,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
       max_tokens: 700,
       stream: false
     };
-    const payload = await postJson(buildNvidiaUrl(), {
+    const payload = await postJson(buildProxiedUrl(NVIDIA_CHAT_ENDPOINT), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1161,45 +1496,99 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     }
     if (typeof content !== 'string' || !content.trim()) {
       const finish = choice && choice.finish_reason ? ` (${choice.finish_reason})` : '';
-      throw new Error(`Nemotron returned no analysis text${finish}.`);
+      throw new Error(`NVIDIA model returned no analysis text${finish}.`);
     }
     return normalizeAnalysis(parseModelJson(content));
   }
 
-  async function runVisionEngine(engineMode, base64, mimeType) {
-    if (engineMode === 'gemini') {
-      const analysis = await requestGemini(base64, mimeType);
-      return { analysis, engineUsed: 'gemini', fallback: false, warnings: [] };
-    }
-    if (engineMode === 'nvidia') {
-      const analysis = await requestNvidia(base64, mimeType);
-      return { analysis, engineUsed: 'nvidia', fallback: false, warnings: [] };
-    }
-
-    const [geminiResult, nvidiaResult] = await Promise.allSettled([
-      requestGemini(base64, mimeType),
-      requestNvidia(base64, mimeType)
-    ]);
-    const geminiOk = geminiResult.status === 'fulfilled';
-    const nvidiaOk = nvidiaResult.status === 'fulfilled';
-
-    if (geminiOk && nvidiaOk) {
+  function buildModelPlan(selection) {
+    const parsed = parseModelSelection(selection);
+    const candidates = [];
+    const seen = new Set();
+    const addCandidate = (provider, id) => {
+      if (!provider || !id || !state.keys[provider]) return;
+      const cleanId = cleanText(id, '', 160);
+      if (!cleanId) return;
+      const key = formatModelSelection(provider, cleanId);
+      if (seen.has(key)) return;
+      seen.add(key);
+      candidates.push({ provider, id: cleanId, key });
+    };
+    const providerModels = (provider) => (state.modelCatalog[provider] || []).map((entry) => entry.id);
+    if (parsed.provider !== 'auto') {
+      addCandidate(parsed.provider, parsed.id);
+      for (const id of providerModels(parsed.provider)) addCandidate(parsed.provider, id);
+      const other = parsed.provider === 'gemini' ? 'nvidia' : 'gemini';
+      for (const id of providerModels(other)) addCandidate(other, id);
       return {
-        analysis: mergeDualAnalyses(geminiResult.value, nvidiaResult.value),
-        engineUsed: 'dual',
-        fallback: false,
-        warnings: []
+        candidates,
+        preferredKey: formatModelSelection(parsed.provider, parsed.id),
+        parsed
       };
     }
-    if (geminiOk) {
-      const warning = `Nemotron failed: ${getErrorMessage(nvidiaResult.reason)}`;
-      return { analysis: geminiResult.value, engineUsed: 'gemini', fallback: true, warnings: [warning] };
+
+    const lists = [];
+    if (state.keys.gemini) {
+      lists.push(providerModels('gemini').map((id) => ({ provider: 'gemini', id })));
     }
-    if (nvidiaOk) {
-      const warning = `Gemini failed: ${getErrorMessage(geminiResult.reason)}`;
-      return { analysis: nvidiaResult.value, engineUsed: 'nvidia', fallback: true, warnings: [warning] };
+    if (state.keys.nvidia) {
+      lists.push(providerModels('nvidia').map((id) => ({ provider: 'nvidia', id })));
     }
-    throw new Error(`Both vision engines failed. Gemini: ${getErrorMessage(geminiResult.reason)} NVIDIA: ${getErrorMessage(nvidiaResult.reason)}`);
+    for (let index = 0; ; index += 1) {
+      let added = false;
+      for (const list of lists) {
+        if (index < list.length) {
+          addCandidate(list[index].provider, list[index].id);
+          added = true;
+        }
+      }
+      if (!added) break;
+    }
+    return {
+      candidates,
+      preferredKey: candidates.length ? candidates[0].key : '',
+      parsed
+    };
+  }
+
+  async function runVisionEngine(selection, base64, mimeType) {
+    const plan = buildModelPlan(selection);
+    const warnings = [];
+    if (plan.parsed.provider !== 'auto' && !state.keys[plan.parsed.provider]) {
+      warnings.push(`${PROVIDERS[plan.parsed.provider].label} key missing`);
+    }
+    if (!plan.candidates.length) {
+      throw new Error('No vision model is ready. Add a Gemini or NVIDIA API key in API Keys.');
+    }
+    const skippedProviders = new Set();
+    let attempts = 0;
+    for (const candidate of plan.candidates) {
+      if (skippedProviders.has(candidate.provider)) continue;
+      attempts += 1;
+      try {
+        const analysis = candidate.provider === 'gemini'
+          ? await requestGeminiModel(candidate.id, base64, mimeType)
+          : await requestNvidiaModel(candidate.id, base64, mimeType);
+        const fallback = candidate.key !== plan.preferredKey || attempts > 1;
+        return {
+          analysis,
+          engineUsed: candidate.provider,
+          modelUsed: candidate.id,
+          fallback,
+          warnings,
+          attempts
+        };
+      } catch (error) {
+        const message = getErrorMessage(error);
+        warnings.push(`${getModelShortLabel(candidate.provider, candidate.id)}: ${cleanText(message, 'failed', 160)}`);
+        if (warnings.length > 8) warnings.splice(0, warnings.length - 8);
+        if (error && (error.isNetwork || error.status === 401 || error.status === 403)) {
+          skippedProviders.add(candidate.provider);
+        }
+      }
+    }
+    const detail = warnings.slice(-3).join(' | ');
+    throw new Error(`All available models failed (${attempts} tried).${detail ? ` ${detail}` : ''}`);
   }
 
   function createLog(options) {
@@ -1209,6 +1598,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
       createdAt: new Date(options.createdAt).toISOString(),
       engine: options.engineUsed,
       engineMode: options.engineMode,
+      model: cleanText(options.modelUsed, '', 120),
       fallback: Boolean(options.fallback),
       engineNote: cleanText((options.warnings || []).join(' '), '', 280),
       trigger: options.trigger,
@@ -1266,7 +1656,10 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     state.hasTelemetry = true;
 
     dom.telemetryEngine.textContent = getEngineLabel(log);
-    dom.telemetryEngine.className = `engine-badge ${ENGINES[log.engine] ? ENGINES[log.engine].pill : ''}`;
+    const telemetryPill = log.model
+      ? (PROVIDERS[log.engine] ? PROVIDERS[log.engine].pill : '')
+      : (ENGINES[log.engine] ? ENGINES[log.engine].pill : '');
+    dom.telemetryEngine.className = `engine-badge ${telemetryPill}`;
     dom.telemetryTime.textContent = `${formatClockTime(log.createdAt)} · ${log.trigger === 'auto' ? 'Auto' : 'Manual'}`;
     dom.telemetryTime.title = formatLogShort(log.createdAt);
 
@@ -1315,7 +1708,8 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
       threat_level: analysis.threat_level,
       ranger_summary: analysis.ranger_summary,
       engine: getEngineLabel(log),
-      engine_mode: ENGINES[log.engineMode] ? ENGINES[log.engineMode].label : log.engineMode,
+      model: log.model || null,
+      engine_mode: getEngineModeLabel(log),
       trigger: log.trigger,
       analyzed_at: log.createdAt,
       motion_score: Number(log.motionScore || 0)
@@ -1371,7 +1765,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     } else {
       message = `No wildlife, fire, or smoke detected. Threat level ${analysis.threat_level}.`;
     }
-    if (result.fallback) message += ` ${ENGINES[result.engineUsed].shortLabel} handled the request.`;
+    if (result.fallback) message += ` Auto-fallback: ${getModelShortLabel(result.engineUsed, result.modelUsed)} handled the request.`;
     return message;
   }
 
@@ -1381,16 +1775,9 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
       showToast('No visual feed', 'Start the camera or upload a field image first.', 'warning');
       return;
     }
-    const now = Date.now();
-    const remaining = getCooldownRemaining(now);
-    if (remaining > 0) {
-      showToast('API cooldown active', `Wait ${remaining}s before the next vision request.`, 'warning');
-      updateCooldownUI(now);
-      return;
-    }
     const missing = getMissingKeys();
     if (missing.length) {
-      showToast('API keys required', `Add ${formatList(missing)} to run ${ENGINES[state.settings.engine].label}.`, 'warning');
+      showToast('API keys required', `Add ${formatList(missing)} to run ${getSelectionLabel()}.`, 'warning');
       openApiModal();
       return;
     }
@@ -1406,22 +1793,14 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
       return null;
     }
 
-    const engineMode = state.settings.engine;
-    const missing = getMissingKeys(engineMode);
+    const selection = normalizeModelSelection(state.settings.model, '');
+    const missing = getMissingKeys();
     if (missing.length) {
       if (trigger === 'manual') {
-        showToast('API keys required', `Add ${formatList(missing)} to run ${ENGINES[engineMode].label}.`, 'warning');
+        showToast('API keys required', `Add ${formatList(missing)} to run ${getSelectionLabel(selection)}.`, 'warning');
         openApiModal();
       }
       updateAutoStatus();
-      return null;
-    }
-
-    const now = Date.now();
-    const remaining = getCooldownRemaining(now);
-    if (remaining > 0) {
-      if (trigger === 'manual') showToast('API cooldown active', `Wait ${remaining}s before the next vision request.`, 'warning');
-      updateCooldownUI(now);
       return null;
     }
 
@@ -1447,17 +1826,17 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     const source = state.sourceType === 'camera' ? 'camera' : 'image';
 
     state.isAnalyzing = true;
-    state.cooldownUntil = capturedAt + state.settings.cooldown * 1000;
     setAnalysisBusyUI(true);
-    updateAutoStatus(capturedAt);
+    updateAutoStatus();
 
     try {
-      const result = await runVisionEngine(engineMode, base64, 'image/jpeg');
+      const result = await runVisionEngine(selection, base64, 'image/jpeg');
       const finishedAt = Date.now();
       const log = createLog({
         analysis: result.analysis,
         engineUsed: result.engineUsed,
-        engineMode,
+        modelUsed: result.modelUsed,
+        engineMode: result.engineUsed,
         fallback: result.fallback,
         warnings: result.warnings,
         trigger,
@@ -1485,19 +1864,18 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
       const toastTitle = log.alert ? 'Emergency alert logged' : (result.fallback ? 'Analysis complete · fallback used' : 'Analysis complete');
       const toastType = log.alert || result.fallback ? 'warning' : 'success';
       showToast(toastTitle, buildSuccessMessage(log, result), toastType, log.alert ? 6500 : 4500);
-      if (result.warnings.length) {
-        showToast('Dual-Verify fallback', result.warnings.join(' '), 'warning', 6500);
+      if (result.fallback && result.warnings.length) {
+        const handledLabel = getModelShortLabel(result.engineUsed, result.modelUsed);
+        showToast('Model auto-fallback', `${handledLabel} handled the scan. ${result.warnings.slice(-2).join(' ')}`, 'warning', 6500);
       }
       return log;
     } catch (error) {
-      showToast('Analysis failed', getErrorMessage(error), 'error', 7500);
+      showToast('Analysis failed', getErrorMessage(error), 'error', 8500);
       return null;
     } finally {
-      const finishedAt = Date.now();
-      state.cooldownUntil = finishedAt + state.settings.cooldown * 1000;
       state.isAnalyzing = false;
       setAnalysisBusyUI(false);
-      updateAutoStatus(finishedAt);
+      updateAutoStatus();
     }
   }
 
@@ -1506,6 +1884,8 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
   let syncAgain = false;
   let syncRetryTimer = null;
   let syncOfflineNotified = false;
+  let modelsRefreshPromise = null;
+  let modelRefreshId = 0;
   let lightboxState = null;
   let clearArmed = false;
   let clearArmedTimer = null;
@@ -1674,6 +2054,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     state.previousMotionFrame = null;
     state.motionScore = 0;
     state.motionZones = [];
+    state.autoTriggerLatched = false;
     dom.stageMotion.textContent = '0.0%';
     const chip = dom.stageMotion.closest('.stage-motion');
     if (chip) chip.classList.remove('is-active');
@@ -1946,13 +2327,17 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
   }
 
   function maybeAutoScan() {
-    if (!state.settings.auto || state.isAnalyzing || !state.sourceReady || state.sourceType !== 'camera') return;
-    if (Date.now() < state.cooldownUntil) return;
-    if (state.motionScore + 0.0001 < getMotionThreshold()) return;
+    if (!state.settings.auto || !state.sourceReady || state.sourceType !== 'camera') return;
+    if (state.motionScore + 0.0001 < getMotionThreshold()) {
+      state.autoTriggerLatched = false;
+      return;
+    }
+    if (state.isAnalyzing || state.autoTriggerLatched) return;
     if (getMissingKeys().length) {
       updateAutoStatus();
       return;
     }
+    state.autoTriggerLatched = true;
     void triggerAnalysis('auto');
   }
 
@@ -2305,6 +2690,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
       createdAt: log.createdAt,
       engine: log.engine,
       engineMode: log.engineMode,
+      model: log.model || '',
       fallback: Boolean(log.fallback),
       engineNote: log.engineNote,
       trigger: log.trigger,
@@ -2479,13 +2865,23 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
 
     const engineCell = document.createElement('td');
     const enginePill = makeEl('span', 'engine-pill');
-    const engineInfo = ENGINES[log.engineMode] || ENGINES[log.engine];
-    if (engineInfo && engineInfo.pill) enginePill.classList.add(engineInfo.pill);
-    const engineText = log.fallback && log.engineMode === 'dual' && ENGINES[log.engine]
-      ? `${ENGINES[log.engine].shortLabel} fallback`
-      : (engineInfo ? engineInfo.shortLabel : 'Vision engine');
-    enginePill.textContent = engineText;
-    enginePill.title = `${getEngineLabel(log)}${log.engineNote ? ` — ${log.engineNote}` : ''}`;
+    const providerInfo = PROVIDERS[log.engine];
+    const legacyInfo = ENGINES[log.engineMode] || ENGINES[log.engine];
+    const pillClass = log.model && providerInfo
+      ? providerInfo.pill
+      : (legacyInfo && legacyInfo.pill ? legacyInfo.pill : '');
+    if (pillClass) enginePill.classList.add(pillClass);
+    let engineText;
+    if (log.model) {
+      const modelShort = getModelShortLabel(log.engine, log.model);
+      engineText = log.fallback ? `${modelShort} · fallback` : modelShort;
+    } else if (log.fallback && log.engineMode === 'dual' && ENGINES[log.engine]) {
+      engineText = `${ENGINES[log.engine].shortLabel} fallback`;
+    } else {
+      engineText = legacyInfo ? legacyInfo.shortLabel : 'Vision engine';
+    }
+    enginePill.appendChild(makeEl('span', 'engine-pill-text', engineText));
+    enginePill.title = `${getEngineLabel(log)}${log.model ? ` (${log.model})` : ''}${log.fallback ? ' - fallback used' : ''}${log.engineNote ? ` — ${log.engineNote}` : ''}`;
     engineCell.appendChild(enginePill);
     row.appendChild(engineCell);
 
@@ -2858,8 +3254,8 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
   function isValidProxyValue(value) {
     if (!value) return true;
     const sample = value
-      .replace(/\{url\}/g, encodeURIComponent(NVIDIA_ENDPOINT))
-      .replace(/%s/g, encodeURIComponent(NVIDIA_ENDPOINT));
+      .replace(/\{url\}/g, encodeURIComponent(NVIDIA_CHAT_ENDPOINT))
+      .replace(/%s/g, encodeURIComponent(NVIDIA_CHAT_ENDPOINT));
     try {
       const parsed = new URL(sample);
       return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -2891,28 +3287,33 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
       dom.proxyUrlInput.select();
       return;
     }
+    const keysChanged = state.keys.gemini !== geminiResult.value || state.keys.nvidia !== nvidiaResult.value;
     state.keys = { gemini: geminiResult.value, nvidia: nvidiaResult.value, proxy };
     const saved = writeStorage(STORAGE.keys, JSON.stringify(state.keys));
+    if (keysChanged) resetModelCatalog();
     applyKeyIndicatorsUI();
     closeApiModal();
     const missing = getMissingKeys();
     if (!saved) {
       showToast('Keys kept for this session', 'Local storage is unavailable, so these API keys will be forgotten when the tab closes.', 'warning', 5600);
     } else if (missing.length) {
-      showToast('API configuration saved', `Still needed for ${ENGINES[state.settings.engine].label}: ${formatList(missing)}.`, 'info', 3800);
+      showToast('API configuration saved', `Still needed: ${formatList(missing)}.`, 'info', 3800);
     } else {
-      showToast('API configuration saved', `Ready to scan with ${ENGINES[state.settings.engine].label}.`, 'success', 3400);
+      showToast('API configuration saved', 'Models load automatically from your keys; auto-fallback is enabled.', 'success', 4200);
     }
     announce('API configuration saved.');
+    void refreshModelCatalog();
   }
 
   function handleClearKeysClick() {
     state.keys = { gemini: '', nvidia: '', proxy: '' };
     const cleared = writeStorage(STORAGE.keys, JSON.stringify(state.keys));
+    resetModelCatalog();
     dom.geminiKeyInput.value = '';
     dom.nvidiaKeyInput.value = '';
     dom.proxyUrlInput.value = '';
     applyKeyIndicatorsUI();
+    applySettingsUI();
     showToast(
       cleared ? 'Saved keys cleared' : 'Session keys cleared',
       cleared ? 'API keys and the proxy URL were removed from this browser.' : 'Local storage is unavailable; keys were cleared from this session only.',
@@ -2947,6 +3348,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
         createdAt: log.createdAt,
         engine: log.engine,
         engineMode: log.engineMode,
+        model: log.model || '',
         fallback: log.fallback,
         engineNote: log.engineNote,
         trigger: log.trigger,
@@ -3140,6 +3542,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     dom.copyJsonBtn.addEventListener('click', () => { void copyJsonToClipboard(); });
     dom.autoToggle.addEventListener('change', () => {
       state.settings.auto = dom.autoToggle.checked;
+      if (!state.settings.auto) state.autoTriggerLatched = false;
       persistSettings();
       applySettingsUI();
       announce(state.settings.auto ? 'Auto surveillance armed.' : 'Auto surveillance disabled.');
@@ -3152,23 +3555,23 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     dom.sensitivityRange.addEventListener('change', () => {
       persistSettings();
     });
-    dom.cooldownInput.addEventListener('change', () => {
-      const raw = dom.cooldownInput.value.trim();
-      state.settings.cooldown = clampInt(raw === '' ? NaN : raw, 0, 600, state.settings.cooldown);
-      persistSettings();
-      applySettingsUI();
-    });
     dom.engineSelect.addEventListener('change', () => {
-      const next = Object.prototype.hasOwnProperty.call(ENGINES, dom.engineSelect.value) ? dom.engineSelect.value : 'gemini';
-      state.settings.engine = next;
+      const next = normalizeModelSelection(dom.engineSelect.value, '');
+      state.settings.model = next;
       persistSettings();
       applySettingsUI();
       applyKeyIndicatorsUI();
-      const missing = getMissingKeys(next);
-      if (missing.length) {
-        showToast('API keys needed', `Add ${formatList(missing)} to run ${ENGINES[next].label}.`, 'warning', 3600);
+      const parsed = parseModelSelection(next);
+      if (parsed.provider !== 'auto') {
+        const keyField = parsed.provider === 'gemini' ? 'gemini' : 'nvidia';
+        if (!state.keys[keyField]) {
+          showToast(`${PROVIDERS[parsed.provider].label} key needed`, `Add ${PROVIDERS[parsed.provider].missingLabel} to run ${getModelShortLabel(parsed.provider, parsed.id)}. Auto-fallback uses other available models meanwhile.`, 'warning', 4400);
+        }
       }
-      announce(`${ENGINES[next].label} selected.`);
+      announce(`${getSelectionLabel(next)} selected.`);
+    });
+    dom.refreshModelsBtn.addEventListener('click', () => {
+      void refreshModelCatalog({ notify: true });
     });
     dom.filterButtons.forEach((button) => {
       button.addEventListener('click', () => {
@@ -3216,6 +3619,7 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
   function init() {
     updateClock();
     window.setInterval(updateClock, 1000);
+    renderModelSelect();
     bindEvents();
     syncAllControlUI();
     resetTelemetryUI();
@@ -3225,6 +3629,9 @@ Be factual and calibrated. Do not invent animals or fire. Return JSON only.`;
     renderOverlay();
     window.setInterval(runMotionTick, MOTION_INTERVAL_MS);
     window.setInterval(runMaintenanceTick, 60000);
+    if (state.keys.gemini || state.keys.nvidia) {
+      void refreshModelCatalog();
+    }
     if (API_BASE) {
       void requestSync('init');
     }

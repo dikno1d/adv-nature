@@ -1306,7 +1306,7 @@ code {
   animation: spin 700ms linear infinite;
 }
 
-.cooldown-note {
+.scan-note {
   margin-left: auto;
   color: var(--muted-deep);
   font-family: var(--font-mono);
@@ -1315,11 +1315,11 @@ code {
   text-align: right;
 }
 
-.cooldown-note.is-cooling {
+.scan-note.is-cooling {
   color: var(--amber);
 }
 
-.cooldown-note.is-ready {
+.scan-note.is-ready {
   color: var(--green);
 }
 
@@ -1345,6 +1345,10 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 18px;
+  grid-column: span 2;
+}
+
+.control-card--model {
   grid-column: span 2;
 }
 
@@ -1662,8 +1666,10 @@ code {
 .engine-badge {
   display: inline-flex;
   align-items: center;
+  max-width: 210px;
   min-height: 23px;
   padding: 0 8px;
+  overflow: hidden;
   border: 1px solid rgba(168, 222, 191, 0.14);
   border-radius: 5px;
   color: var(--muted);
@@ -1672,6 +1678,7 @@ code {
   font-size: 8px;
   font-weight: 500;
   letter-spacing: 0.03em;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -2674,9 +2681,17 @@ code {
 .engine-pill::before {
   width: 4px;
   height: 4px;
+  flex: 0 0 auto;
   content: "";
   border-radius: 50%;
   background: var(--muted-deep);
+}
+
+.engine-pill-text {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .engine-pill.is-gemini {
@@ -3505,6 +3520,14 @@ code {
     grid-column: span 2;
   }
 
+  .control-card--model {
+    grid-column: span 1;
+  }
+
+  .control-card--keys {
+    grid-column: span 2;
+  }
+
   .kpi-card {
     min-height: 174px;
   }
@@ -3810,7 +3833,7 @@ code {
     font-size: 10.5px;
   }
 
-  .cooldown-note {
+  .scan-note {
     flex-basis: 100%;
     margin-left: 0;
     text-align: left;
@@ -3820,7 +3843,9 @@ code {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .control-card--auto {
+  .control-card--auto,
+  .control-card--model,
+  .control-card--keys {
     grid-column: span 1;
   }
 

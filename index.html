@@ -275,7 +275,7 @@
                 <span id="analyzeBtnText">Snap &amp; Analyze</span>
                 <span id="analyzeSpinner" class="button-spinner" hidden aria-hidden="true"></span>
               </button>
-              <span id="cooldownNote" class="cooldown-note">Awaiting visual feed</span>
+              <span id="scanNote" class="scan-note">Awaiting visual feed</span>
             </div>
 
             <div class="control-deck">
@@ -300,28 +300,18 @@
                 <span id="motionThresholdLabel" class="control-hint">Scan threshold 1.7%</span>
               </div>
 
-              <div class="control-card">
+              <div class="control-card control-card--model">
                 <div class="control-header">
-                  <label for="cooldownInput" class="control-label">API cooldown</label>
-                  <span class="control-unit">seconds</span>
-                </div>
-                <input id="cooldownInput" class="number-input" type="number" min="0" max="600" step="5" value="30">
-                <span class="control-hint">Rate-limit guard for both scan modes</span>
-              </div>
-
-              <div class="control-card">
-                <div class="control-header">
-                  <label for="engineSelect" class="control-label">Vision engine</label>
+                  <label for="engineSelect" class="control-label">Vision model</label>
+                  <button id="refreshModelsBtn" class="text-button" type="button">Refresh models</button>
                 </div>
                 <div class="select-wrap">
-                  <select id="engineSelect" class="select-input">
-                    <option value="gemini">Gemini 3.8 Flash</option>
-                    <option value="nvidia">Nemotron 3.5 Super VL</option>
-                    <option value="dual">Dual-Verify</option>
+                  <select id="engineSelect" class="select-input" aria-label="Vision model">
+                    <option value="auto">Auto &middot; all models (auto-fallback)</option>
                   </select>
                   <svg class="icon select-chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>
                 </div>
-                <span id="engineHint" class="control-hint">Google AI Studio free tier</span>
+                <span id="engineHint" class="control-hint">Auto-fallback across all configured models</span>
               </div>
 
               <div class="control-card control-card--keys">
@@ -331,7 +321,7 @@
                 </div>
                 <div class="key-chip-row">
                   <span id="keyChipGemini" class="key-chip"><span class="key-chip-dot"></span>Gemini</span>
-                  <span id="keyChipNvidia" class="key-chip"><span class="key-chip-dot"></span>Nemotron</span>
+                  <span id="keyChipNvidia" class="key-chip"><span class="key-chip-dot"></span>NVIDIA</span>
                 </div>
                 <span class="control-hint">Stored only in this browser</span>
               </div>
@@ -552,7 +542,7 @@
                 <tr>
                   <th scope="col">Snapshot</th>
                   <th scope="col">Timestamp</th>
-                  <th scope="col">Engine</th>
+                  <th scope="col">Model</th>
                   <th scope="col">Species / Count</th>
                   <th scope="col">Behavior / Movement</th>
                   <th scope="col">Fire / Threat</th>
@@ -602,7 +592,8 @@
       </div>
 
       <form id="apiForm" class="modal-body" novalidate>
-        <p class="modal-intro">Connect a free-tier vision model. Keys are stored in <code>localStorage</code> on this device and sent only to the selected provider or your proxy.</p>
+        <p class="modal-intro">Connect free-tier Gemini and NVIDIA vision models. Available models load automatically from your keys, and scans auto-fallback to another model if one fails. Keys stay in <code>localStorage</code> on this device and are sent only to the selected provider or your proxy.</p>
+        <p class="field-help">All models available to your saved API keys appear in the Vision model list. If a model errors, times out, or is rate-limited, Canopy Sentinel automatically tries the next model.</p>
 
         <div class="form-field">
           <div class="field-label-row">
@@ -614,7 +605,7 @@
             <input id="geminiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="AIza...">
             <span id="modalGeminiStatus" class="input-status">Not saved</span>
           </div>
-          <p class="field-help">Used for <code>gemini-3.8-flash</code> through the Generative Language API.</p>
+          <p class="field-help">Used for all Gemini models available to your key, including <code>gemini-3.8-flash</code>, through the Generative Language API.</p>
         </div>
 
         <div class="form-field">
@@ -627,7 +618,7 @@
             <input id="nvidiaKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="nvapi-...">
             <span id="modalNvidiaStatus" class="input-status">Not saved</span>
           </div>
-          <p class="field-help">Used for <code>nvidia/nemotron-3.5-super-vl-120b-a12b</code> through NVIDIA NIM.</p>
+          <p class="field-help">Used for all NVIDIA NIM models available to your key, including <code>nvidia/nemotron-3.5-super-vl-120b-a12b</code>.</p>
         </div>
 
         <div class="form-field">
