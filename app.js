@@ -4,14 +4,15 @@
   const STORAGE = Object.freeze({
     settings: 'canopySentinel.settings.v1',
     logs: 'canopySentinel.logs.v1',
-    pendingClear: 'canopySentinel.pendingClear.v1'
+    pendingClear: 'canopySentinel.pendingClear.v1',
+    pendingDeletes: 'canopySentinel.pendingDeletes.v1'
   });
 
   const DAY_MS = 24 * 60 * 60 * 1000;
   const RETENTION_MS = 7 * DAY_MS;
   const MAX_LOGS = 100;
   const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
-  const REQUEST_TIMEOUT_MS = 60000;
+  const REQUEST_TIMEOUT_MS = 80000;
   const MOTION_INTERVAL_MS = 700;
   const CAPTURE_WIDTH = 960;
   const CAPTURE_HEIGHT = 540;
@@ -1269,6 +1270,8 @@
   let lightboxState = null;
   let clearArmed = false;
   let clearArmedTimer = null;
+  let deleteArmedId = '';
+  let deleteArmedTimer = null;
 
   const CELL_WIDTH = MOTION_WIDTH / GRID_COLS;
   const CELL_HEIGHT = MOTION_HEIGHT / GRID_ROWS;
@@ -1915,6 +1918,28 @@
     }
   }
 
+  function readPendingDeletes() {
+    const stored = readStoredJson(STORAGE.pendingDeletes);
+    if (!Array.isArray(stored)) return [];
+    const valid = stored.filter((id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{6,100}$/.test(id));
+    return Array.from(new Set(valid));
+  }
+
+  function writePendingDeletes(ids) {
+    const unique = Array.from(new Set(ids.filter((id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{6,100}$/.test(id))));
+    if (!unique.length) {
+      removeStoredValue(STORAGE.pendingDeletes);
+      return true;
+    }
+    return writeStorage(STORAGE.pendingDeletes, JSON.stringify(unique));
+  }
+
+  function queuePendingDelete(logId) {
+    const pending = readPendingDeletes();
+    if (!pending.includes(logId)) pending.push(logId);
+    return writePendingDeletes(pending);
+  }
+
   function latestPendingAlert() {
     return state.logs.find((log) => log.alert && !log.acknowledged) || null;
   }
@@ -2106,8 +2131,19 @@
       if (pendingClear) {
         await syncFetch('/events', { method: 'DELETE' });
         removeStoredValue(STORAGE.pendingClear);
+        removeStoredValue(STORAGE.pendingDeletes);
         syncedIds.clear();
         ackedIds.clear();
+      } else {
+        const pendingDeletes = readPendingDeletes();
+        for (const id of pendingDeletes) {
+          try {
+            await syncFetch(`/events/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          } catch (error) {
+            if (!error || error.status !== 404) throw error;
+          }
+          writePendingDeletes(readPendingDeletes().filter((pendingId) => pendingId !== id));
+        }
       }
       const isPull = mode === 'init' || mode === 'pull' || (mode === 'retry' && !state.lastSyncAt);
       if (isPull) {
@@ -2288,8 +2324,8 @@
 
     const dispatchCell = makeEl('td', 'dispatch-cell');
     dispatchCell.appendChild(makeEl('span', `dispatch-note${log.alert ? ' is-alert' : ''}`, log.dispatch));
+    const actions = makeEl('div', 'dispatch-actions');
     if (log.alert && !log.acknowledged) {
-      const actions = makeEl('div', 'dispatch-actions');
       const flag = makeEl('span', 'dispatch-flag');
       flag.appendChild(createIcon('i-alert'));
       flag.appendChild(document.createTextNode('UNACKNOWLEDGED'));
@@ -2299,8 +2335,14 @@
       ackBtn.dataset.logId = log.id;
       ackBtn.setAttribute('aria-label', `Acknowledge emergency alert from ${formatLogShort(log.createdAt)}`);
       actions.append(flag, ackBtn);
-      dispatchCell.appendChild(actions);
     }
+    const deleteBtn = makeEl('button', 'text-button event-delete-btn', 'Delete event');
+    deleteBtn.type = 'button';
+    deleteBtn.dataset.action = 'delete';
+    deleteBtn.dataset.logId = log.id;
+    applyDeleteButtonState(deleteBtn);
+    actions.appendChild(deleteBtn);
+    dispatchCell.appendChild(actions);
     row.appendChild(dispatchCell);
     return row;
   }
@@ -2467,6 +2509,57 @@
     return true;
   }
 
+  function applyDeleteButtonState(button) {
+    const armed = Boolean(deleteArmedId) && button.dataset.logId === deleteArmedId;
+    button.textContent = armed ? 'Confirm delete' : 'Delete event';
+    button.classList.toggle('is-armed', armed);
+    button.title = armed
+      ? 'Click again within 5 seconds to permanently delete this event and snapshot'
+      : 'Delete this event and its stored snapshot';
+    button.setAttribute('aria-label', armed
+      ? 'Confirm deleting this event and snapshot'
+      : 'Delete this event and its stored snapshot');
+  }
+
+  function updateDeleteButtonsUI() {
+    dom.logTableBody.querySelectorAll('button[data-action="delete"]').forEach(applyDeleteButtonState);
+  }
+
+  function disarmDeleteConfirm(updateUI = true) {
+    if (deleteArmedTimer) {
+      window.clearTimeout(deleteArmedTimer);
+      deleteArmedTimer = null;
+    }
+    if (!deleteArmedId) return;
+    deleteArmedId = '';
+    if (updateUI) updateDeleteButtonsUI();
+  }
+
+  function deleteLogById(logId) {
+    const index = state.logs.findIndex((log) => log.id === logId);
+    if (index === -1) return false;
+    if (deleteArmedId === logId) disarmDeleteConfirm(false);
+    const [removed] = state.logs.splice(index, 1);
+    syncedIds.delete(logId);
+    ackedIds.delete(logId);
+    logsMutationVersion += 1;
+    persistLogs();
+    if (lightboxState) closeLightbox(false);
+    refreshLogUI();
+    let queued = true;
+    if (API_BASE) {
+      queued = queuePendingDelete(logId);
+      void requestSync('delete');
+    }
+    const stamp = formatLogShort(removed.createdAt);
+    const message = API_BASE && !queued
+      ? `Removed ${removed.analysis.species} event from ${stamp} and its snapshot locally, but Atlas deletion could not be queued because browser storage is unavailable.`
+      : `Removed ${removed.analysis.species} event from ${stamp} and its stored snapshot${API_BASE ? '; Atlas deletion queued' : ''}.`;
+    showToast('Surveillance event deleted', message, API_BASE && !queued ? 'warning' : 'success', 4200);
+    announce('Surveillance event and snapshot deleted.');
+    return true;
+  }
+
   function handleReviewIncident() {
     const stored = dom.reviewIncidentBtn.dataset.logId ? findLogById(dom.reviewIncidentBtn.dataset.logId) : null;
     const log = stored && stored.alert && !stored.acknowledged ? stored : latestPendingAlert();
@@ -2498,6 +2591,27 @@
       target.disabled = true;
       const acknowledged = acknowledgeLogById(logId);
       if (!acknowledged && target.isConnected) target.disabled = false;
+      return;
+    }
+    if (action === 'delete') {
+      const row = target.closest('tr[data-log-id]');
+      const logId = target.dataset.logId || (row ? row.dataset.logId : '');
+      if (!logId || !findLogById(logId)) return;
+      if (deleteArmedId !== logId) {
+        disarmDeleteConfirm(false);
+        deleteArmedId = logId;
+        updateDeleteButtonsUI();
+        if (deleteArmedTimer) window.clearTimeout(deleteArmedTimer);
+        deleteArmedTimer = window.setTimeout(() => {
+          deleteArmedTimer = null;
+          deleteArmedId = '';
+          updateDeleteButtonsUI();
+        }, 5000);
+        announce('Press delete again within five seconds to permanently remove this event and snapshot.');
+        return;
+      }
+      disarmDeleteConfirm(false);
+      deleteLogById(logId);
     }
   }
 
@@ -2659,6 +2773,7 @@
     clearArmed = false;
     updateClearButtonUI();
     closeLightbox(false);
+    disarmDeleteConfirm(false);
     state.logs = [];
     logsMutationVersion += 1;
     persistLogs();
@@ -2668,6 +2783,7 @@
       syncedIds.clear();
       ackedIds.clear();
       if (queued) {
+        removeStoredValue(STORAGE.pendingDeletes);
         void requestSync('clear');
       }
     }
@@ -2688,6 +2804,7 @@
         return;
       }
       if (clearArmed) disarmClearLogs();
+      if (deleteArmedId) disarmDeleteConfirm();
       return;
     }
     if (event.key === 'Tab' && lightboxState) {

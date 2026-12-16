@@ -2926,6 +2926,20 @@ code {
   color: #ffe0dc;
 }
 
+.dispatch-actions .event-delete-btn {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.dispatch-actions .event-delete-btn:hover {
+  color: #ffb3ac;
+}
+
+.dispatch-actions .event-delete-btn.is-armed {
+  color: #ffe0dc;
+  font-weight: 700;
+}
+
 .empty-state {
   display: flex;
   flex-direction: column;

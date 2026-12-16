@@ -235,6 +235,17 @@ app.patch('/api/events/:id/acknowledge', async (req, res) => {
   return res.json({ event: serializeEvent(updated) });
 });
 
+app.delete('/api/events/:id', async (req, res) => {
+  const db = await requireDb(res);
+  if (!db) return undefined;
+  const id = String(req.params.id || '');
+  if (!/^[a-zA-Z0-9_-]{6,100}$/.test(id)) {
+    return res.status(400).json({ error: 'Invalid event id.', code: 'INVALID_ID' });
+  }
+  const result = await db.collection('events').deleteOne({ _id: id });
+  return res.json({ ok: true, id, deleted: result.deletedCount > 0 });
+});
+
 app.delete('/api/events', async (req, res) => {
   const db = await requireDb(res);
   if (!db) return undefined;
