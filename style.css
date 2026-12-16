@@ -1290,6 +1290,13 @@ code {
   background: rgba(255, 102, 102, 0.09);
 }
 
+.button--danger-quiet.is-armed {
+  border-color: rgba(255, 102, 102, 0.48);
+  color: #ffe3df;
+  background: rgba(255, 102, 102, 0.2);
+  box-shadow: 0 0 0 3px rgba(255, 102, 102, 0.08);
+}
+
 .button-spinner {
   width: 14px;
   height: 14px;
@@ -2384,6 +2391,38 @@ code {
   box-shadow: 0 0 6px rgba(120, 226, 160, 0.55);
 }
 
+.log-sync.is-synced {
+  color: var(--green);
+}
+
+.log-sync.is-syncing {
+  color: var(--amber);
+}
+
+.log-sync.is-syncing .log-sync-dot {
+  background: var(--amber);
+  box-shadow: 0 0 6px rgba(240, 185, 87, 0.6);
+  animation: softPulse 1.4s ease-in-out infinite;
+}
+
+.log-sync.is-local {
+  color: var(--muted-deep);
+}
+
+.log-sync.is-local .log-sync-dot {
+  background: var(--muted-deep);
+  box-shadow: none;
+}
+
+.log-sync.is-offline {
+  color: #d7b17d;
+}
+
+.log-sync.is-offline .log-sync-dot {
+  background: var(--amber);
+  box-shadow: none;
+}
+
 .log-toolbar {
   display: flex;
   align-items: center;
@@ -2828,6 +2867,26 @@ code {
 .dispatch-flag .icon {
   width: 10px;
   height: 10px;
+}
+
+.dispatch-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+
+.dispatch-actions .dispatch-flag {
+  margin-top: 0;
+}
+
+.dispatch-actions .text-button {
+  color: #ffb3ac;
+}
+
+.dispatch-actions .text-button:hover {
+  color: #ffe0dc;
 }
 
 .empty-state {

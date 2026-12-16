@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#07130f">
-  <meta name="description" content="Canopy Sentinel is a browser-based wildlife and forest fire surveillance console with edge motion detection and multimodal vision APIs.">
+  <meta name="description" content="Canopy Sentinel is a browser-based wildlife and forest fire surveillance console with edge motion detection, multimodal vision APIs, and MongoDB Atlas event sync.">
   <title>Canopy Sentinel | Wildlife &amp; Forest Fire Surveillance</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -447,7 +447,7 @@
           <div class="heading-copy">
             <span class="eyebrow"><span class="eyebrow-dot"></span>RANGE OPERATIONS DESK</span>
             <h1>Wildlife personnel portal</h1>
-            <p>Daily surveillance totals, incident triage, and ranger dispatch notes from every camera-node scan retained on this device.</p>
+            <p>Daily surveillance totals, incident triage, and ranger dispatch notes from every camera-node scan, synced to your private Atlas archive and cached in this browser.</p>
           </div>
           <div class="heading-actions">
             <button id="exportBtn" class="button" type="button">
@@ -524,7 +524,7 @@
             </div>
             <div class="log-heading-meta">
               <span id="logCountLabel" class="log-count">0 retained events</span>
-              <span class="log-sync"><span class="log-sync-dot"></span>LOCAL STORAGE</span>
+              <span id="logSyncBadge" class="log-sync is-local" title="Archive status"><span class="log-sync-dot"></span><span id="logSyncText">LOCAL CACHE</span></span>
             </div>
           </div>
 
@@ -542,7 +542,7 @@
             </div>
             <div class="log-toolbar-note">
               <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>
-              Browser-only archive
+              Atlas sync + local cache
             </div>
           </div>
 
@@ -575,7 +575,7 @@
           </div>
 
           <div class="log-footer">
-            <span>Retention: 7 days or 100 events, whichever comes first.</span>
+            <span>Retention: 7 days or 100 events, whichever comes first, in Atlas and local cache.</span>
             <span>Emergency entries remain flagged until acknowledged.</span>
           </div>
         </section>
@@ -583,8 +583,8 @@
     </main>
 
     <footer class="app-footer">
-      <span class="footer-brand">CANOPY SENTINEL / LOCAL-FIRST SURVEILLANCE</span>
-      <span class="footer-meta"><span id="footerLogCount">0</span> retained events &middot; keys and logs stay in this browser</span>
+      <span class="footer-brand">CANOPY SENTINEL / ATLAS-SYNCED SURVEILLANCE</span>
+      <span class="footer-meta"><span id="footerLogCount">0</span> retained events &middot; <span id="footerSyncText">saved in this browser</span></span>
     </footer>
   </div>
 
