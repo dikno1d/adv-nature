@@ -1348,8 +1348,30 @@ code {
   grid-column: span 2;
 }
 
-.control-card--model {
-  grid-column: span 2;
+.control-card--ai {
+  grid-column: 1 / -1;
+}
+
+.control-card--ai-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.control-card--ai-row .control-copy {
+  flex: 1 1 auto;
+  gap: 4px;
+}
+
+.control-card--ai-row .engine-badge {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.control-card--ai-row .control-hint {
+  margin-top: 3px;
+  overflow: visible;
 }
 
 .control-copy {
@@ -1682,10 +1704,10 @@ code {
   white-space: nowrap;
 }
 
-.engine-badge.is-gemini {
-  border-color: rgba(119, 185, 255, 0.23);
-  color: #b6d9ff;
-  background: rgba(119, 185, 255, 0.06);
+.engine-badge.is-rangox {
+  border-color: rgba(120, 226, 160, 0.28);
+  color: var(--green);
+  background: rgba(120, 226, 160, 0.07);
 }
 
 .engine-badge.is-nvidia {
@@ -2694,13 +2716,13 @@ code {
   white-space: nowrap;
 }
 
-.engine-pill.is-gemini {
-  border-color: rgba(119, 185, 255, 0.18);
-  color: #b2d5fa;
+.engine-pill.is-rangox {
+  border-color: rgba(120, 226, 160, 0.24);
+  color: var(--green);
 }
 
-.engine-pill.is-gemini::before {
-  background: var(--blue);
+.engine-pill.is-rangox::before {
+  background: var(--green);
 }
 
 .engine-pill.is-nvidia {
@@ -3520,12 +3542,8 @@ code {
     grid-column: span 2;
   }
 
-  .control-card--model {
-    grid-column: span 1;
-  }
-
-  .control-card--keys {
-    grid-column: span 2;
+  .control-card--ai {
+    grid-column: 1 / -1;
   }
 
   .kpi-card {
@@ -3844,8 +3862,7 @@ code {
   }
 
   .control-card--auto,
-  .control-card--model,
-  .control-card--keys {
+  .control-card--ai {
     grid-column: span 1;
   }
 

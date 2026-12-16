@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "dev": "node --env-file-if-exists=.env --watch server.js",
-    "check": "node --check server.js && node --check lib/event-validation.js && node --check app.js"
+    "check": "node --check server.js && node --check lib/event-validation.js && node --check lib/vision-service.js && node --check app.js"
   },
   "engines": {
     "node": ">=22.9.0"

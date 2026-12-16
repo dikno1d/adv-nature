@@ -4,6 +4,7 @@ const path = require('node:path');
 const express = require('express');
 const { MongoClient } = require('mongodb');
 const { normalizeEventPayload, serializeEvent } = require('./lib/event-validation');
+const { createVisionService, isValidFrameImage, normalizeFrameMimeType } = require('./lib/vision-service');
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT) || 4000;
@@ -82,6 +83,8 @@ function isConnectivityError(error) {
   ].includes(error.name);
 }
 
+const visionService = createVisionService({ getDb });
+
 async function trimEvents(events) {
   const overflow = await events
     .find({}, { projection: { _id: 1 } })
@@ -131,6 +134,39 @@ app.get('/api/health', async (req, res) => {
     return res.status(503).json({ ok: false, database: false, error: 'Atlas database is unavailable.' });
   }
   return res.json({ ok: true, database: true, db: MONGODB_DB, time: new Date().toISOString() });
+});
+
+app.get('/api/vision/status', async (req, res) => {
+  try {
+    const status = await visionService.getStatus();
+    res.setHeader('Cache-Control', API_CACHE_CONTROL);
+    return res.json(status);
+  } catch (error) {
+    console.error(`[vision] status failed: ${error && error.message ? error.message : error}`);
+    return res.status(503).json({ ok: false, ai: 'Rangox AI', ready: false, error: 'Rangox AI is not available right now.' });
+  }
+});
+
+app.post('/api/vision/analyze', async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+  if (!isValidFrameImage(imageBase64)) {
+    return res.status(400).json({ error: 'A valid frame image is required.', code: 'INVALID_IMAGE' });
+  }
+  try {
+    const result = await visionService.analyzeFrame({
+      imageBase64,
+      mimeType: normalizeFrameMimeType(body.mimeType)
+    });
+    res.setHeader('Cache-Control', API_CACHE_CONTROL);
+    return res.json(result);
+  } catch (error) {
+    const status = Number(error && error.status) || 502;
+    const message = error && error.publicMessage ? error.publicMessage : 'Rangox AI could not analyze this frame. Please try again.';
+    const code = error && error.code ? error.code : 'VISION_FAILED';
+    console.error(`[vision] analyze failed (${code}): ${error && error.message ? error.message : error}`);
+    return res.status(status).json({ error: message, code });
+  }
 });
 
 app.get('/api/events', async (req, res) => {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#07130f">
-  <meta name="description" content="Canopy Sentinel is a browser-based wildlife and forest fire surveillance console with edge motion detection, multimodal vision APIs, and MongoDB Atlas event sync.">
+  <meta name="description" content="Canopy Sentinel is a browser-based wildlife and forest fire surveillance console with edge motion detection, Rangox AI vision analysis, and MongoDB Atlas event sync.">
   <title>Canopy Sentinel | Wildlife &amp; Forest Fire Surveillance</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -148,10 +148,6 @@
             <svg class="icon" aria-hidden="true"><use href="#i-bell"></use></svg>
             <span id="alertBadge" class="alert-badge" hidden>0</span>
           </button>
-          <button id="settingsBtn" class="icon-button" type="button" aria-label="Configure API keys" title="API keys">
-            <svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg>
-            <span id="keyReadyDot" class="key-ready-dot" aria-hidden="true"></span>
-          </button>
         </div>
       </div>
 
@@ -282,7 +278,7 @@
               <div class="control-card control-card--auto">
                 <div class="control-copy">
                   <span class="control-label">24/7 Auto-Surveillance</span>
-                  <span id="autoStatus" class="control-hint">Off &middot; motion-gated API scans</span>
+                  <span id="autoStatus" class="control-hint">Off &middot; motion-gated vision scans</span>
                 </div>
                 <label class="switch">
                   <input id="autoToggle" type="checkbox">
@@ -300,30 +296,14 @@
                 <span id="motionThresholdLabel" class="control-hint">Scan threshold 1.7%</span>
               </div>
 
-              <div class="control-card control-card--model">
-                <div class="control-header">
-                  <label for="engineSelect" class="control-label">Vision model</label>
-                  <button id="refreshModelsBtn" class="text-button" type="button">Refresh models</button>
+              <div class="control-card control-card--ai">
+                <div class="control-card--ai-row">
+                  <span id="aiBadge" class="engine-badge is-rangox">Rangox AI</span>
+                  <div class="control-copy">
+                    <span class="control-label">Vision intelligence</span>
+                    <span id="aiHint" class="control-hint">Auto-selects the best available free vision model with automatic fallback</span>
+                  </div>
                 </div>
-                <div class="select-wrap">
-                  <select id="engineSelect" class="select-input" aria-label="Vision model">
-                    <option value="auto">Auto &middot; all models (auto-fallback)</option>
-                  </select>
-                  <svg class="icon select-chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>
-                </div>
-                <span id="engineHint" class="control-hint">Auto-fallback across all configured models</span>
-              </div>
-
-              <div class="control-card control-card--keys">
-                <div class="control-header">
-                  <span class="control-label">API readiness</span>
-                  <button id="openKeysInline" class="text-button" type="button">Configure</button>
-                </div>
-                <div class="key-chip-row">
-                  <span id="keyChipGemini" class="key-chip"><span class="key-chip-dot"></span>Gemini</span>
-                  <span id="keyChipNvidia" class="key-chip"><span class="key-chip-dot"></span>NVIDIA</span>
-                </div>
-                <span class="control-hint">Stored only in this browser</span>
               </div>
             </div>
           </section>
@@ -335,7 +315,7 @@
                 <h2 id="telemetryTitle">Field telemetry</h2>
               </div>
               <div class="telemetry-meta">
-                <span id="telemetryEngine" class="engine-badge">Awaiting</span>
+                <span id="telemetryEngine" class="engine-badge is-rangox">Rangox AI</span>
                 <span id="telemetryTime" class="telemetry-time">No scan yet</span>
               </div>
             </div>
@@ -542,7 +522,7 @@
                 <tr>
                   <th scope="col">Snapshot</th>
                   <th scope="col">Timestamp</th>
-                  <th scope="col">Model</th>
+                  <th scope="col">AI Model</th>
                   <th scope="col">Species / Count</th>
                   <th scope="col">Behavior / Movement</th>
                   <th scope="col">Fire / Threat</th>
@@ -576,80 +556,6 @@
       <span class="footer-brand">CANOPY SENTINEL / ATLAS-SYNCED SURVEILLANCE</span>
       <span class="footer-meta"><span id="footerLogCount">0</span> retained events &middot; <span id="footerSyncText">saved in this browser</span></span>
     </footer>
-  </div>
-
-  <div id="apiModal" class="modal" hidden>
-    <div class="modal-backdrop" data-close-modal></div>
-    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="apiModalTitle">
-      <div class="modal-header">
-        <div class="modal-heading">
-          <span class="panel-kicker">CONNECTION VAULT</span>
-          <h2 id="apiModalTitle">Vision API configuration</h2>
-        </div>
-        <button id="apiModalClose" class="icon-button modal-close" type="button" aria-label="Close API configuration">
-          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
-        </button>
-      </div>
-
-      <form id="apiForm" class="modal-body" novalidate>
-        <p class="modal-intro">Connect free-tier Gemini and NVIDIA vision models. Available models load automatically from your keys, and scans auto-fallback to another model if one fails. Keys stay in <code>localStorage</code> on this device and are sent only to the selected provider or your proxy.</p>
-        <p class="field-help">All models available to your saved API keys appear in the Vision model list. If a model errors, times out, or is rate-limited, Canopy Sentinel automatically tries the next model.</p>
-
-        <div class="form-field">
-          <div class="field-label-row">
-            <label for="geminiKeyInput">Gemini API key</label>
-            <span class="provider-badge">Google AI Studio</span>
-          </div>
-          <div class="input-shell">
-            <svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg>
-            <input id="geminiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="AIza...">
-            <span id="modalGeminiStatus" class="input-status">Not saved</span>
-          </div>
-          <p class="field-help">Used for all Gemini models available to your key, including <code>gemini-3.8-flash</code>, through the Generative Language API.</p>
-        </div>
-
-        <div class="form-field">
-          <div class="field-label-row">
-            <label for="nvidiaKeyInput">NVIDIA API key</label>
-            <span class="provider-badge">NVIDIA NIM</span>
-          </div>
-          <div class="input-shell">
-            <svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg>
-            <input id="nvidiaKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="nvapi-...">
-            <span id="modalNvidiaStatus" class="input-status">Not saved</span>
-          </div>
-          <p class="field-help">Used for all NVIDIA NIM models available to your key, including <code>nvidia/nemotron-3.5-super-vl-120b-a12b</code>.</p>
-        </div>
-
-        <div class="form-field">
-          <div class="field-label-row">
-            <label for="proxyUrlInput">CORS proxy URL</label>
-            <span class="provider-badge provider-badge--optional">Optional</span>
-          </div>
-          <div class="input-shell">
-            <svg class="icon" aria-hidden="true"><use href="#i-radio"></use></svg>
-            <input id="proxyUrlInput" type="url" autocomplete="off" spellcheck="false" placeholder="https://corsproxy.io/?url=">
-          </div>
-          <p class="field-help">NVIDIA NIM often blocks browser CORS. Enter a proxy prefix that accepts an encoded target URL, or a template containing <code>{url}</code>.</p>
-        </div>
-
-        <div class="modal-callout">
-          <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>
-          <p>Client-side keys are visible to this browser and the configured endpoint. Use restricted free-tier credentials and never commit keys to shared source control.</p>
-        </div>
-
-        <div class="modal-actions">
-          <button id="clearKeysBtn" class="text-danger-button" type="button">Clear saved keys</button>
-          <div class="modal-action-group">
-            <button id="cancelKeysBtn" class="button" type="button">Cancel</button>
-            <button class="button button--primary" type="submit">
-              <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
-              Save configuration
-            </button>
-          </div>
-        </div>
-      </form>
-    </div>
   </div>
 
   <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
